@@ -1,4 +1,7 @@
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import prisma from "@/lib/db";
+import { CACHE_TAGS } from "@/lib/cache";
 import { Product as UIProduct, Category as UICategory, products as mockProducts } from "@/data/products";
 
 // For mock mode in-memory persistence of reviews
@@ -140,24 +143,32 @@ export function mapDbProductToUI(p: any): UIProduct {
   };
 }
 
-export async function getProducts(): Promise<UIProduct[]> {
-  const hasValidDbUrl = process.env.DATABASE_URL && 
-    !process.env.DATABASE_URL.includes("localhost:51213") && 
-    !process.env.DATABASE_URL.includes("localhost:5432") && 
-    process.env.DATABASE_URL !== "";
+function hasValidDbUrl(): boolean {
+  return Boolean(
+    process.env.DATABASE_URL &&
+      !process.env.DATABASE_URL.includes("localhost:51213") &&
+      !process.env.DATABASE_URL.includes("localhost:5432") &&
+      process.env.DATABASE_URL !== ""
+  );
+}
 
-  if (!hasValidDbUrl) {
-    // Populate simple rating and review counts on mock listings if available
-    return mockProducts.map(p => ({
-      ...p,
-      reviewsCount: getMockReviews(p.id).length || p.reviewsCount,
-      rating: getMockReviews(p.id).length 
-        ? parseFloat((getMockReviews(p.id).reduce((sum, r) => sum + r.rating, 0) / getMockReviews(p.id).length).toFixed(1)) 
-        : p.rating,
-    }));
-  }
+function hydrateMockProduct(prod: UIProduct, includeReviews = false): UIProduct {
+  const mockReviews = getMockReviews(prod.id);
+  const reviewsCount = mockReviews.length || prod.reviewsCount;
+  const rating = mockReviews.length
+    ? parseFloat((mockReviews.reduce((sum, r) => sum + r.rating, 0) / mockReviews.length).toFixed(1))
+    : prod.rating;
 
-  try {
+  return {
+    ...prod,
+    reviewsCount,
+    rating,
+    ...(includeReviews ? { reviews: mockReviews } : {}),
+  };
+}
+
+const fetchAllProductsCached = unstable_cache(
+  async (): Promise<UIProduct[]> => {
     const dbProducts = await prisma.product.findMany({
       include: {
         category: true,
@@ -167,74 +178,114 @@ export async function getProducts(): Promise<UIProduct[]> {
         createdAt: "desc",
       },
     });
-    
-    if (dbProducts.length === 0) {
+    return dbProducts.map(mapDbProductToUI);
+  },
+  ["catalog-products"],
+  {
+    tags: [CACHE_TAGS.products],
+    revalidate: 3600,
+  }
+);
+
+const fetchFeaturedProductsCached = unstable_cache(
+  async (): Promise<UIProduct[]> => {
+    const dbProducts = await prisma.product.findMany({
+      where: {
+        isFeatured: true,
+      },
+      include: {
+        category: true,
+        inventory: true,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+    return dbProducts.map(mapDbProductToUI);
+  },
+  ["featured-products"],
+  {
+    tags: [CACHE_TAGS.products],
+    revalidate: 3600,
+  }
+);
+
+function fetchProductByIdCached(id: string): Promise<UIProduct | null> {
+  return unstable_cache(
+    async (): Promise<UIProduct | null> => {
+      const dbProduct = await prisma.product.findUnique({
+        where: { id },
+        include: {
+          category: true,
+          inventory: true,
+          reviews: {
+            where: {
+              isApproved: true,
+            },
+            orderBy: {
+              createdAt: "desc",
+            },
+          },
+        },
+      });
+      return dbProduct ? mapDbProductToUI(dbProduct) : null;
+    },
+    ["product-by-id", id],
+    {
+      tags: [CACHE_TAGS.products, CACHE_TAGS.product(id)],
+      revalidate: 3600,
+    }
+  )();
+}
+
+export async function getProducts(): Promise<UIProduct[]> {
+  if (!hasValidDbUrl()) {
+    return mockProducts.map((p) => hydrateMockProduct(p));
+  }
+
+  try {
+    const cachedProducts = await fetchAllProductsCached();
+    if (cachedProducts.length === 0) {
       return mockProducts;
     }
-    
-    return dbProducts.map(mapDbProductToUI);
+    return cachedProducts;
   } catch (error) {
     console.error("Database fetch failed, using static mock data fallback. Error details:", error);
     return mockProducts;
   }
 }
 
-export async function getProductById(id: string): Promise<UIProduct | null> {
-  const hasValidDbUrl = process.env.DATABASE_URL && 
-    !process.env.DATABASE_URL.includes("localhost:51213") && 
-    !process.env.DATABASE_URL.includes("localhost:5432") && 
-    process.env.DATABASE_URL !== "";
-
-  if (!hasValidDbUrl) {
-    const prod = mockProducts.find((p) => p.id === id) || null;
-    if (prod) {
-      return {
-        ...prod,
-        reviewsCount: getMockReviews(id).length || prod.reviewsCount,
-        rating: getMockReviews(id).length 
-          ? parseFloat((getMockReviews(id).reduce((sum, r) => sum + r.rating, 0) / getMockReviews(id).length).toFixed(1)) 
-          : prod.rating,
-        reviews: getMockReviews(id),
-      };
-    }
-    return null;
+export async function getFeaturedProducts(excludeId?: string): Promise<UIProduct[]> {
+  if (!hasValidDbUrl()) {
+    return mockProducts
+      .filter((p) => p.isFeatured && p.id !== excludeId)
+      .map((p) => hydrateMockProduct(p));
   }
 
   try {
-    const dbProduct = await prisma.product.findUnique({
-      where: { id },
-      include: {
-        category: true,
-        inventory: true,
-        reviews: {
-          where: {
-            isApproved: true,
-          },
-          orderBy: {
-            createdAt: "desc",
-          },
-        },
-      },
-    });
-    
-    if (!dbProduct) {
+    const featured = await fetchFeaturedProductsCached();
+    return featured.filter((p) => p.id !== excludeId);
+  } catch (error) {
+    console.error("Featured products fetch failed, using static mock fallback. Error details:", error);
+    return mockProducts.filter((p) => p.isFeatured && p.id !== excludeId);
+  }
+}
+
+export const getProductById = cache(async (id: string): Promise<UIProduct | null> => {
+  if (!hasValidDbUrl()) {
+    const prod = mockProducts.find((p) => p.id === id) || null;
+    return prod ? hydrateMockProduct(prod, true) : null;
+  }
+
+  try {
+    const cachedProduct = await fetchProductByIdCached(id);
+    if (!cachedProduct) {
       const prod = mockProducts.find((p) => p.id === id) || null;
-      if (prod) {
-        return {
-          ...prod,
-          reviewsCount: getMockReviews(id).length || prod.reviewsCount,
-          rating: getMockReviews(id).length 
-            ? parseFloat((getMockReviews(id).reduce((sum, r) => sum + r.rating, 0) / getMockReviews(id).length).toFixed(1)) 
-            : prod.rating,
-          reviews: getMockReviews(id),
-        };
-      }
-      return null;
+      return prod ? hydrateMockProduct(prod, true) : null;
     }
-    
-    return mapDbProductToUI(dbProduct);
+    return cachedProduct;
   } catch (error) {
     console.error(`Database product lookup for ID "${id}" failed. Error details:`, error);
     throw error;
   }
-}
+});

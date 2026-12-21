@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/db";
+import { revalidateProductsCache } from "@/lib/cache";
 
 export async function PUT(
   request: Request,
@@ -111,6 +112,8 @@ export async function PUT(
       return product;
     });
 
+    revalidateProductsCache([id]);
+
     return NextResponse.json({ success: true, product: updatedProduct });
   } catch (error) {
     console.error("Product update API error:", error);
@@ -147,6 +150,8 @@ export async function DELETE(
     await prisma.product.delete({
       where: { id },
     });
+
+    revalidateProductsCache([id]);
 
     return NextResponse.json({ success: true });
   } catch (error) {

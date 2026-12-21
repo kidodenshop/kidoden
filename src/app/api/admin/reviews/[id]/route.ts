@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/db";
+import { revalidateProductsCache, revalidateTestimonialsCache } from "@/lib/cache";
 
 async function updateProductRating(productId: string, tx: any) {
   const productReviews = await tx.review.findMany({
@@ -50,6 +51,9 @@ export async function PATCH(
       return review;
     });
 
+    revalidateProductsCache([updatedReview.productId]);
+    revalidateTestimonialsCache();
+
     return NextResponse.json({ success: true, review: updatedReview });
   } catch (error) {
     console.error("Failed to update review status:", error);
@@ -78,6 +82,9 @@ export async function DELETE(
 
       return review;
     });
+
+    revalidateProductsCache([deletedReview.productId]);
+    revalidateTestimonialsCache();
 
     return NextResponse.json({ success: true, message: "Review deleted successfully" });
   } catch (error) {

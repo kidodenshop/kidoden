@@ -5,6 +5,7 @@ import { checkoutSchema } from "@/lib/validation";
 import { rateLimit } from "@/lib/rateLimit";
 import crypto from "crypto";
 import { sendOrderConfirmationEmail } from "@/lib/email";
+import { revalidateProductsCache } from "@/lib/cache";
 
 export async function POST(req: Request) {
   try {
@@ -201,6 +202,8 @@ export async function POST(req: Request) {
 
     // 4. For COD, return success immediately and trigger confirmation email
     if (paymentMethod === "COD") {
+      revalidateProductsCache(cartItems.map((item) => item.id));
+
       const formattedItems = (result.order as any).items.map((item: any) => ({
         name: item.product.name,
         size: item.size,

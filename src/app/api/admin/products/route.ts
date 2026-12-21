@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/db";
+import { revalidateProductsCache } from "@/lib/cache";
 
 export async function POST(request: Request) {
   try {
@@ -87,6 +88,8 @@ export async function POST(request: Request) {
 
       return product;
     });
+
+    revalidateProductsCache([newProduct.id]);
 
     return NextResponse.json({ success: true, product: newProduct });
   } catch (error) {

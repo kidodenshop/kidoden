@@ -3,6 +3,7 @@ import crypto from "crypto";
 import prisma from "@/lib/db";
 import { rateLimit } from "@/lib/rateLimit";
 import { sendOrderConfirmationEmail } from "@/lib/email";
+import { revalidateProductsCache } from "@/lib/cache";
 
 export async function POST(req: Request) {
   try {
@@ -177,8 +178,10 @@ export async function POST(req: Request) {
       timeout: 30000,
     });
 
-    // 7. Send order confirmation email asynchronously only if order was NOT already paid
+    // 7. Revalidate cached product stock and send order confirmation email asynchronously only if order was NOT already paid
     if (orderData && !isAlreadyPaid) {
+      revalidateProductsCache(orderData.items.map((item: { productId: string }) => item.productId));
+
       const formattedItems = orderData.items.map((item: any) => ({
         name: item.product.name,
         size: item.size,

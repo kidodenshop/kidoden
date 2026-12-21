@@ -3,6 +3,7 @@ import crypto from "crypto";
 import prisma from "@/lib/db";
 import { rateLimit } from "@/lib/rateLimit";
 import { sendOrderConfirmationEmail } from "@/lib/email";
+import { revalidateProductsCache } from "@/lib/cache";
 
 // Custom sanitization helper to strip dangerous elements
 const cleanInputString = (val: any): string => {
@@ -200,8 +201,10 @@ export async function POST(req: Request) {
       timeout: 30000,
     });
 
-    // 5. Asynchronously send order confirmation email using Resend
+    // 5. Revalidate cached product stock and asynchronously send order confirmation email using Resend
     if (orderData && orderData.paymentStatus !== "PAID") {
+      revalidateProductsCache(orderData.items.map((item: { productId: string }) => item.productId));
+
       const formattedItems = orderData.items.map((item: any) => ({
         name: item.product.name,
         size: item.size,

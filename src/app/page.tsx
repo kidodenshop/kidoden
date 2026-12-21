@@ -13,7 +13,7 @@ import TestimonialsSection from "@/components/TestimonialsSection";
 import HomeScrollReveal from "@/components/HomeScrollReveal";
 import { getApprovedTestimonials } from "@/lib/testimonials";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export const metadata: Metadata = {
   alternates: {

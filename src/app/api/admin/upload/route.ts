@@ -40,11 +40,12 @@ export async function POST(request: Request) {
     const ext = lastDotIndex !== -1 ? file.name.substring(lastDotIndex).toLowerCase() : "";
     const finalFilename = `uploaded-${timestamp}-${cleanBaseName}${ext}`;
 
-    // Upload to Supabase Storage
+    // Upload to Supabase Storage with 1-year browser/CDN cache
     const { error: uploadError } = await supabase.storage
       .from(bucketName)
       .upload(finalFilename, buffer, {
         contentType: file.type,
+        cacheControl: "31536000",
         upsert: false,
       });
 

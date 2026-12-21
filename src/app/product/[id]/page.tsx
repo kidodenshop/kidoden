@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getProductById, getProducts } from "@/lib/products";
+import { getFeaturedProducts, getProductById } from "@/lib/products";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 import ProductPurchaseSection from "@/components/ProductPurchaseSection";
 import ProductSlider from "@/components/ProductSlider";
 import ProductImageGallery from "@/components/ProductImageGallery";
@@ -246,7 +246,7 @@ export default async function ProductDetailPage({
             <h2 className="text-2xl md:text-4xl font-extrabold text-brand-navy tracking-tight mb-4">Most Popular Finds</h2>
             <div className="w-16 h-1 bg-brand-pink mx-auto rounded-full"></div>
           </div>
-          <ProductSlider products={(await getProducts()).filter((p) => p.isFeatured && p.id !== id)} />
+          <ProductSlider products={await getFeaturedProducts(id)} />
         </div>
       </div>
     </div>
